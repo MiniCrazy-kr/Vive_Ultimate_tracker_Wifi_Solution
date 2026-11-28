@@ -74,6 +74,8 @@ def parse_args() -> argparse.Namespace:
         help="optional UDP pose listen port; 0 disables",
     )
     parser.add_argument("--device-snapshot", type=Path)
+    parser.add_argument("--memory-status", action="store_true",
+                        help="keep device status in memory without writing a snapshot file")
     parser.add_argument("-Out", "--out", type=Path, help="optional ndjson event log")
     parser.add_argument(
         "-PreviewBytes",
@@ -1554,6 +1556,7 @@ async def handle_control_api(
     slot_size: int,
     preview_bytes: int,
     pose_forwarder: PoseForwarder,
+    device_status: list[dict[str, object]] | None = None,
 ) -> None:
     try:
         raw = await asyncio.wait_for(reader.readline(), timeout=3.0)
@@ -1568,7 +1571,9 @@ async def handle_control_api(
         ip = str(request.get("ip", "")).strip()
         if action == "identify" and type(request.get("udp_port")) is int:
             ip = pose_forwarder.identify_ip_for_port(request["udp_port"])
-        if action == "start_map_sync":
+        if action == "device_status":
+            response = {"ok": True, "events": device_status or []}
+        elif action == "start_map_sync":
             primary = pose_forwarder.bound_control_target(request.get("primary_serial"), active_control_writers)
             secondary = pose_forwarder.bound_control_target(request.get("secondary_serial"), active_control_writers)
             if primary is None or secondary is None or primary[0] == secondary[0]:
@@ -1632,6 +1637,8 @@ async def latency_stats_writer(
     control_observer: Scheme5ControlObserver,
     interval_seconds: float,
     device_snapshot: Path | None = None,
+    device_status: list[dict[str, object]] | None = None,
+    memory_status: bool = False,
 ) -> None:
     if interval_seconds <= 0:
         return
@@ -1640,8 +1647,10 @@ async def latency_stats_writer(
         now_ns = time.monotonic_ns()
         snapshots = pose_forwarder.latency_snapshots(now_ns, interval_seconds)
         snapshots.extend(control_observer.snapshots(now_ns))
+        wall_time_ns = time.time_ns()
+        if device_status is not None:
+            device_status[:] = [{"time_ns": wall_time_ns, **item} for item in snapshots]
         if device_snapshot:
-            wall_time_ns = time.time_ns()
             temporary = device_snapshot.with_suffix(".tmp")
             try:
                 temporary.write_text(
@@ -1652,7 +1661,7 @@ async def latency_stats_writer(
             except OSError:
                 # A reader may briefly hold the destination open on Windows.
                 pass
-        else:
+        elif not memory_status:
             for snapshot in snapshots:
                 log.write(snapshot)
 
@@ -1912,8 +1921,13 @@ async def main_async() -> int:
             automatic_map_sync_loop(pose_forwarder, active_control_writers, args.ack_slot_size, log)
         )
     stop = asyncio.Event()
+    device_status: list[dict[str, object]] = []
     latency_task = asyncio.create_task(
-        latency_stats_writer(log, pose_forwarder, control_observer, max(1.0, args.latency_stats_seconds) if args.device_snapshot else args.latency_stats_seconds, args.device_snapshot)
+        latency_stats_writer(
+            log, pose_forwarder, control_observer,
+            max(1.0, args.latency_stats_seconds) if args.device_snapshot or args.memory_status else args.latency_stats_seconds,
+            args.device_snapshot, device_status, args.memory_status,
+        )
     )
 
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -2007,6 +2021,7 @@ async def main_async() -> int:
                     args.ack_slot_size,
                     args.preview_bytes,
                     pose_forwarder,
+                    device_status,
                 ),
                 "127.0.0.1",
                 args.control_api_port,

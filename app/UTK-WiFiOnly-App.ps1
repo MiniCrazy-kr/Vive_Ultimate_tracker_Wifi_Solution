@@ -392,6 +392,36 @@ function Get-KeepaliveLogFiles {
     return @($paths | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ })
 }
 
+function Get-MemoryDeviceEvents {
+    $client = New-Object System.Net.Sockets.TcpClient
+    $reader = $null
+    $writer = $null
+    try {
+        $connect = $client.ConnectAsync("127.0.0.1", 19005)
+        if (-not $connect.Wait(1500)) { return }
+        $connect.GetAwaiter().GetResult()
+        $client.ReceiveTimeout = 1500
+        $client.SendTimeout = 1500
+        $stream = $client.GetStream()
+        $writer = New-Object System.IO.StreamWriter($stream)
+        $writer.WriteLine('{"action":"device_status"}')
+        $writer.Flush()
+        $reader = New-Object System.IO.StreamReader($stream)
+        $response = $reader.ReadLine() | ConvertFrom-Json
+        if ($response.ok) {
+            foreach ($event in $response.events) {
+                $event | ConvertTo-Json -Compress -Depth 10
+            }
+        }
+    } catch {
+        # The service may be stopped or still starting.
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        if ($writer) { $writer.Dispose() }
+        $client.Dispose()
+    }
+}
+
 function Get-TrackerDeviceRows {
     $devices = @{}
     $peerOrder = New-Object System.Collections.Generic.List[string]
@@ -459,8 +489,13 @@ function Get-TrackerDeviceRows {
             }
         }
 
-    foreach ($logPath in @(Get-KeepaliveLogFiles)) {
-        foreach ($line in (Get-Content -LiteralPath $logPath -Tail 800 -ErrorAction SilentlyContinue)) {
+    $statusLines = @(Get-MemoryDeviceEvents)
+    if ($statusLines.Count -eq 0) {
+        $statusLines = @(foreach ($logPath in @(Get-KeepaliveLogFiles)) {
+            Get-Content -LiteralPath $logPath -Tail 800 -ErrorAction SilentlyContinue
+        })
+    }
+    foreach ($line in $statusLines) {
             if ([string]::IsNullOrWhiteSpace($line)) {
                 continue
             }
@@ -534,7 +569,6 @@ function Get-TrackerDeviceRows {
                     $device.State = "udp_pose_active"
                 }
             }
-        }
     }
 
     $savedBindings = $null
@@ -824,9 +858,7 @@ function Start-Keepalive {
 
     $redirect = @{}
     if ($NoServiceLogs) {
-        $snapshot = Join-Path $stateDir "device-status.ndjson"
-        $argsList += @("-DeviceSnapshot", $snapshot)
-        Remove-Item -LiteralPath $snapshot -ErrorAction SilentlyContinue
+        $argsList += "-MemoryStatus"
         $stdout = $null
         $stderr = $null
     } else {

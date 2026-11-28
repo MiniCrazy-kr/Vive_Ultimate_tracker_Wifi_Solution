@@ -4,6 +4,7 @@ param(
     [int]$UdpPosePort = 0,
     [string]$OutDir = "",
     [string]$DeviceSnapshot = "",
+    [switch]$MemoryStatus,
     [string]$Python = "",
     [switch]$StopViveTrackerServer,
     [int]$PreviewBytes = 64,
@@ -73,7 +74,7 @@ Write-Host "Ports: $Ports"
 if ($UdpPosePort -gt 0) {
     Write-Host "UDP pose input port: $UdpPosePort"
 }
-if (-not $DeviceSnapshot) { Write-Host "Log: $out" }
+if (-not $DeviceSnapshot -and -not $MemoryStatus) { Write-Host "Log: $out" }
 if ($AckPayloads) {
     Write-Host "ACK payloads: $AckPayloads"
     if ($AckOnConnect) {
@@ -141,7 +142,9 @@ $argsList = @(
     "--paced-backlog-collapse-ms", $PacedBacklogCollapseMs,
     "--pose-forward-format", $PoseForwardFormat
 )
-if ($DeviceSnapshot) {
+if ($MemoryStatus) {
+    $argsList += "--memory-status"
+} elseif ($DeviceSnapshot) {
     $argsList += @("--device-snapshot", $DeviceSnapshot)
 } else {
     $argsList += @("--out", $out)

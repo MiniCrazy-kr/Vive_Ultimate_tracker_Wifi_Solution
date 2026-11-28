@@ -2,6 +2,8 @@
 
 [한국어](README_FIX_ko.md) · [Project README](README.md)
 
+- GUI choices are saved in `backups/utk_wifi_only_app/gui_settings.json` and restored on launch, including slots, binding mode, rate, tracking lost delay, checkboxes, SSID, and PC IP. The Wi-Fi password is encrypted for the current Windows user. Changes are saved after one second without further input and when closing the window. Unchanged settings are not rewritten.
+
 ## Device window and service settings
 
 - **Devices** refreshes asynchronously so a slow device query does not block the window. Refreshes preserve sorting and selection. The list shows tracking state, pose age and status, battery and charging state, and map reports. After a reconnect, pose age uses the latest session that actually received a pose.
@@ -10,7 +12,7 @@
 - **Tracker Bindings** supports fixed SteamVR slots keyed by tracker serial and a legacy arrival-order mode. Fixed mode also lets you save a main tracker locally. Saved fixed assignments are retained when switching to legacy mode. The bundled SteamVR settings default to five tracker slots.
 - **Power / Pose Rate** selects 50 or 60 Hz. It sets the tracker power-frequency command and the normal-mode pose forwarding rate. Debug mode forwards poses without pacing for capture. Restart the service to apply binding mode or rate changes.
 - **Tracking lost delay (ms)** sets the SteamVR pose validity age limit. The default is now 200 ms instead of 100 ms, with a GUI range of 50–2,000 ms. Restart the service, then SteamVR, to apply it.
-- **Save logs** controls service logging. With logs disabled, the service still writes a device status snapshot for the GUI. The standalone `app/clear_log.cmd` deletes matching NDJSON and app log files from the designated locations under `backups`.
+- **Save logs** controls service logging. With logs disabled, the service keeps device status in memory and the GUI reads it through the local control API. The standalone `app/clear_log.cmd` deletes matching NDJSON and app log files from the designated locations under `backups`.
 
 ## Wi-Fi reconnect and map sync
 

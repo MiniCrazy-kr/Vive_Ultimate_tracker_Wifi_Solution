@@ -1018,4 +1018,134 @@ $closeButton.Add_Click({
     $form.Close()
 })
 
+
+# Persist user choices independently of the last service launch.
+$guiSettingsPath = Join-Path $stateDir "gui_settings.json"
+$guiSettingsControls = [ordered]@{
+    ssid = $ssidBox
+    server_ip = $serverIpBox
+    tracker_count = $trackerCountBox
+    binding_mode = $bindingModeBox
+    power_frequency = $frequencyBox
+    tracking_lost_delay_ms = $trackingDelayBox
+    auto_register_steamvr = $steamvrCheck
+    ensure_firewall_rule = $firewallCheck
+    debug_mode = $debugModeCheck
+    save_logs = $serviceLogCheck
+}
+$script:lastSavedGuiSettings = $null
+
+function Get-GuiSettingsJson {
+    $settings = [ordered]@{ version = 1 }
+    foreach ($name in $guiSettingsControls.Keys) {
+        $control = $guiSettingsControls[$name]
+        $settings[$name] = switch ($control.GetType().Name) {
+            "CheckBox" { $control.Checked }
+            "NumericUpDown" { [int]$control.Value }
+            "ComboBox" { [string]$control.SelectedItem }
+            default { $control.Text }
+        }
+    }
+    # Reuse the ciphertext until the password changes to avoid unnecessary writes.
+    if ($script:savedGuiPassword -ne $passwordBox.Text) {
+        $script:encryptedGuiPassword = if ($passwordBox.Text) {
+            ConvertTo-SecureString -String $passwordBox.Text -AsPlainText -Force | ConvertFrom-SecureString
+        } else { "" }
+        $script:savedGuiPassword = $passwordBox.Text
+    }
+    $settings.password_protected = $script:encryptedGuiPassword
+    return ($settings | ConvertTo-Json -Depth 4)
+}
+
+function Save-GuiSettings {
+    try {
+        $json = Get-GuiSettingsJson
+        if ($json -eq $script:lastSavedGuiSettings) { return }
+        [void][System.IO.Directory]::CreateDirectory($stateDir)
+        $temporary = $guiSettingsPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
+        try {
+            [System.IO.File]::WriteAllText($temporary, $json, [System.Text.UTF8Encoding]::new($false))
+            if ([System.IO.File]::Exists($guiSettingsPath)) {
+                # Pass a CLR null string so Windows PowerShell does not bind an empty backup path.
+                [System.IO.File]::Replace($temporary, $guiSettingsPath, [System.Management.Automation.Language.NullString]::Value)
+            } else {
+                [System.IO.File]::Move($temporary, $guiSettingsPath)
+            }
+        } finally {
+            if ([System.IO.File]::Exists($temporary)) { [System.IO.File]::Delete($temporary) }
+        }
+        $script:lastSavedGuiSettings = $json
+    } catch {
+        $statusBox.Text = "Could not save GUI settings: $($_.Exception.Message)"
+    }
+}
+
+$script:savedGuiPassword = ""
+$script:encryptedGuiPassword = ""
+if (Test-Path -LiteralPath $guiSettingsPath) {
+    try {
+        $guiSettings = Get-Content -LiteralPath $guiSettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($name in $guiSettingsControls.Keys) {
+            $property = $guiSettings.PSObject.Properties[$name]
+            if ($null -eq $property -or $null -eq $property.Value) { continue }
+            $control = $guiSettingsControls[$name]
+            $value = $property.Value
+            switch ($control.GetType().Name) {
+                "CheckBox" {
+                    if ($value -is [bool]) { $control.Checked = $value }
+                }
+                "NumericUpDown" {
+                    $number = 0
+                    if ([int]::TryParse([string]$value, [ref]$number) -and
+                        $number -ge $control.Minimum -and $number -le $control.Maximum) {
+                        $control.Value = $number
+                    }
+                }
+                "ComboBox" {
+                    $index = $control.Items.IndexOf([string]$value)
+                    if ($index -ge 0) { $control.SelectedIndex = $index }
+                }
+                default {
+                    if ($value -is [string]) { $control.Text = $value }
+                }
+            }
+        }
+        if ($guiSettings.password_protected) {
+            $securePassword = ConvertTo-SecureString -String $guiSettings.password_protected
+            $credential = New-Object System.Management.Automation.PSCredential("utk", $securePassword)
+            $passwordBox.Text = $credential.GetNetworkCredential().Password
+            $script:savedGuiPassword = $passwordBox.Text
+            $script:encryptedGuiPassword = $guiSettings.password_protected
+        }
+    } catch {
+        $statusBox.Text = "Could not load GUI settings: $($_.Exception.Message)"
+    }
+}
+$script:lastSavedGuiSettings = if (Test-Path -LiteralPath $guiSettingsPath) { Get-GuiSettingsJson } else { $null }
+
+$guiSettingsTimer = New-Object System.Windows.Forms.Timer
+$guiSettingsTimer.Interval = 1000
+$guiSettingsTimer.Add_Tick({
+    $guiSettingsTimer.Stop()
+    Save-GuiSettings
+})
+$queueGuiSettingsSave = {
+    $guiSettingsTimer.Stop()
+    $guiSettingsTimer.Start()
+}
+foreach ($control in $guiSettingsControls.Values) {
+    switch ($control.GetType().Name) {
+        "CheckBox" { $control.Add_CheckedChanged($queueGuiSettingsSave) }
+        "NumericUpDown" { $control.Add_ValueChanged($queueGuiSettingsSave) }
+        "ComboBox" { $control.Add_SelectedIndexChanged($queueGuiSettingsSave) }
+        default { $control.Add_TextChanged($queueGuiSettingsSave) }
+    }
+}
+$passwordBox.Add_TextChanged($queueGuiSettingsSave)
+$form.Add_FormClosing({
+    $guiSettingsTimer.Stop()
+    Save-GuiSettings
+})
+$form.Add_FormClosed({ $guiSettingsTimer.Dispose() })
+
 [void]$form.ShowDialog()

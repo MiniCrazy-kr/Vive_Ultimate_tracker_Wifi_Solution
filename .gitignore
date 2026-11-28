@@ -1,0 +1,18 @@
+# Local settings, logs, captures, and runtime state
+/backups/
+
+# Generated SteamVR build trees
+/steamvr_driver/build*/
+/steamvr_driver/Build*/
+
+# Keep the bundled runtime driver package
+!/steamvr_driver/build_verify/
+/steamvr_driver/build_verify/*
+!/steamvr_driver/build_verify/utk_wifi_tracker/
+/steamvr_driver/build_verify/utk_wifi_tracker/lib/
+/steamvr_driver/build_verify/utk_wifi_tracker/**/*.pdb
+/steamvr_driver/build_verify/utk_wifi_tracker/**/*.ilk
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
